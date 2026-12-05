@@ -1,3 +1,4 @@
+import openai
 import streamlit as st
 
 from agents.student_agent import StudentAgent, build_student_prompt
@@ -161,10 +162,9 @@ for i, msg in enumerate(st.session_state.messages):
             st.warning("Verifier flagged: " + "; ".join(warnings))
 
 
-if prompt := st.chat_input("Teach Cozy..."):
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
+def handle_turn(prompt: str):
+    agent = st.session_state.agent
+    outcomes_agent = st.session_state.outcomes_agent
 
     if st.session_state.topic is None:
         if looks_like_greeting(prompt):
@@ -174,40 +174,54 @@ if prompt := st.chat_input("Teach Cozy..."):
                 "then ask what topic they'd like to teach you today."
             )
             with st.chat_message("assistant"):
-                reply = st.write_stream(st.session_state.agent.respond_stream(greeting_prompt))
+                reply = st.write_stream(agent.respond_stream(greeting_prompt))
             st.session_state.messages.append({"role": "assistant", "content": reply})
         else:
             st.session_state.topic = prompt
-            with st.spinner("Generating learning outcomes...", expanded=False):
-                st.session_state.outcomes_agent.generate_outcomes(prompt)
+            agent.set_topic(prompt)
+            with st.spinner("Generating learning outcomes..."):
+                outcomes_agent.generate_outcomes(prompt)
 
             with st.chat_message("assistant"):
                 opener = st.write_stream(
-                    st.session_state.agent.respond_stream(
-                        f"I want to learn about: {prompt}. Could you start by telling me what it is?"
+                    agent.respond_stream(
+                        f"I want to learn about: {prompt}. Could you start by telling me what it is?",
+                        user_text=prompt,
                     )
                 )
             st.session_state.messages.append({"role": "assistant", "content": opener})
     else:
         st.session_state.all_user_text.append(prompt)
 
-        with st.spinner("Checking coverage...", expanded=False):
-            coverage = st.session_state.outcomes_agent.evaluate_coverage(
-                " ".join(st.session_state.all_user_text)
-            )
-            gap = st.session_state.outcomes_agent.next_gap()
+        with st.spinner("Checking coverage..."):
+            coverage = outcomes_agent.evaluate_coverage(" ".join(st.session_state.all_user_text))
+            gap = outcomes_agent.next_gap()
 
         steered = build_student_prompt(prompt, gap, coverage)
         with st.chat_message("assistant"):
-            reply = st.write_stream(st.session_state.agent.respond_stream(steered))
+            reply = st.write_stream(agent.respond_stream(steered, user_text=prompt))
         st.session_state.messages.append({"role": "assistant", "content": reply})
 
-        with st.spinner("Verifying truthfulness...", expanded=False):
+        with st.spinner("Verifying truthfulness..."):
             result = st.session_state.verifier.verify_conversation(
-                st.session_state.agent.history
+                agent.history, topic=st.session_state.topic
             )
         if not result.get("is_truthful") and result.get("wrong"):
             idx = len(st.session_state.messages) - 1
             st.session_state.verifier_warnings[idx] = result["wrong"]
+
+
+if prompt := st.chat_input("Teach Cozy..."):
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    with st.chat_message("user"):
+        st.markdown(prompt)
+
+    try:
+        handle_turn(prompt)
+    except openai.APIError as exc:
+        # Show API failures (bad key, rate limit, provider outage) instead of crashing the app.
+        st.session_state.messages.append(
+            {"role": "assistant", "content": f"Sorry, I couldn't reach the model right now ({exc.__class__.__name__}). Please try again."}
+        )
 
     st.rerun()

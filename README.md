@@ -65,7 +65,28 @@ cozy-student/
 └── src/                     JS prototype (reference only, uses Hack Club AI)
 ```
 
-The Python implementation in `agents/` is the canonical version and uses the CLōD API (`CLOD_API_KEY`). The Node.js code in `src/` is an earlier prototype kept for reference.
+The Python implementation in `agents/` is the canonical version. It works with any OpenAI-compatible endpoint, configured through `LLM_BASE_URL` / `LLM_API_KEY` (defaults to the CLōD API; `CLOD_API_KEY` is still accepted). The Node.js code in `src/` is an earlier prototype kept for reference.
+
+## Run the Python app
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env        # then fill in LLM_API_KEY (and LLM_BASE_URL if not using CLōD)
+
+streamlit run app.py        # web UI
+python main.py              # CLI version
+```
+
+## Post-hackathon fixes
+
+- `app.py` crashed on startup: it imported `build_student_prompt` and called `respond_stream` / `verify_conversation`, which had been removed from the agents during a refactor. Restored them with streaming support.
+- Removed the invalid `expanded=` argument left on `st.spinner` after switching from `st.status`.
+- The topic was never passed to the student agent in the web UI (`set_topic`).
+- Mastery score could exceed 100% (and crash `st.progress`) when the model repeated or paraphrased outcomes; coverage is now mapped back onto the exact outcome list and clamped.
+- Verifier output is normalized, so a missing `verdict`/`score` key no longer crashes the CLI.
+- Steering instructions are no longer stored in conversation memory; only what the user actually typed is kept (bounded to the last 6 messages).
+- All agents share one configurable OpenAI-compatible client with retries and timeouts; API errors show a friendly message instead of crashing the UI.
 
 ## Current Agent Prototype (JS reference)
 
